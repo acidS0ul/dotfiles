@@ -1,0 +1,59 @@
+[core]
+	autocrlf = false
+	fscache = false
+	symlinks = true
+	longpaths = true
+	editor = nvim -f 
+
+[safe]
+	directory = *
+
+[http]
+	postBuffer = 2097152000
+	sslBackend = openssl
+[https]
+	postBuffer = 2097152000
+	sslBackend = openssl
+
+[user]
+	name = acidS0ul 
+	email = dvfhell@gmail.com
+
+[init]
+	defaultBranch = default
+
+[pull]
+	rebase = true
+
+[log]
+	mailmap = true
+
+[color]
+	status = auto
+	branch = auto
+	diff = auto
+
+[alias]
+	la = log --all --decorate --graph --oneline
+	st = status --short --branch
+	br = branch
+	co = checkout
+	a = add
+	aa = add --all
+	an = add --renormalize
+	ci = commit
+	ca = commit --amend
+	cae = commit --amend --allow-empty
+	ac = "!f() { git add . && git commit -m \"${1:-123}\"; }; f"
+
+[diff "astextplain"]
+	textconv = astextplain
+
+[filter "lfs"]
+	required = true
+	clean = git-lfs clean -- %f
+	smudge = git-lfs smudge -- %f
+	process = git-lfs filter-process
+
+[credential]
+	helper = manager
