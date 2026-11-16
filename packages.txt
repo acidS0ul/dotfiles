@@ -2,8 +2,6 @@ ripgrep
 alacritty
 wget
 docker
-syncthing
-localsend
 ttf-firacode-nerd
 telegram-desktop
 deltachat-desktop
