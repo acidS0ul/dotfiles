@@ -572,16 +572,63 @@ def build_config_from_outbounds(outbounds: list, proxy_tag: str,
                                 route_exclude_address: list = None,
                                 tun_address: str = "172.18.0.1/30",
                                 log_level: str = "info",
-                                reject_quic: bool = True):
+                                reject_quic: bool = True,
+                                geo_block_ads: bool = False,
+                                geoip_direct: list = None,
+                                geoip_direct_tag: str = "direct"):
     """Собирает конфиг sing-box по шаблону.
 
     proxy_tag — тег аутбаунда, который используется как final/detour
     (обычно это первый аутбаунд из ссылок).
+    geo_block_ads — добавлять geosite-category-ads-all (reject + dns_local).
+    geoip_direct — список geoip-сетей для direct (например ["ru", "by"]).
     """
     if direct_domains is None:
         direct_domains = [".pochta.ru", ".aq.ru", "vd.aq.ru", "ip.me"]
     if route_exclude_address is None:
         route_exclude_address = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+    if geoip_direct is None:
+        geoip_direct = []
+
+    GEOSITE_ADS_URL = ("https://raw.githubusercontent.com/SagerNet/sing-geosite/"
+                       "rule-set/geosite-category-ads-all.srs")
+    GEOIP_URL = ("https://raw.githubusercontent.com/SagerNet/sing-geoip/"
+                 "rule-set/geoip-{}.srs")
+
+    dns_rules = [
+        {"domain_suffix": ["lan", "local"], "server": "dns_local"},
+        {"domain": ["www.speedtest.net"], "server": "google_udp"},
+        {"query_type": ["A", "AAAA"], "server": "quad9"},
+    ]
+    route_rule_sets = []
+    route_rules_extra = []
+
+    # geo-data: geosite-реклама
+    if geo_block_ads:
+        route_rule_sets.append({
+            "tag": "geosite-category-ads-all",
+            "type": "remote",
+            "format": "binary",
+            "url": GEOSITE_ADS_URL,
+            "download_detour": "direct",
+        })
+        # DNS: реклама резолвится локально (меньше утечек + быстрее)
+        dns_rules.append({"rule_set": "geosite-category-ads-all",
+                          "server": "dns_local"})
+        route_rules_extra.append({"rule_set": "geosite-category-ads-all",
+                                  "action": "reject"})
+
+    # geo-data: geoip-сети в direct
+    for code in geoip_direct:
+        tag = f"geoip-{code}"
+        route_rule_sets.append({
+            "tag": tag,
+            "type": "remote",
+            "format": "binary",
+            "url": GEOIP_URL.format(code),
+            "download_detour": "direct",
+        })
+        route_rules_extra.append({"rule_set": tag, "outbound": geoip_direct_tag})
 
     config = {
         "log": {"level": log_level, "timestamp": True},
@@ -599,11 +646,7 @@ def build_config_from_outbounds(outbounds: list, proxy_tag: str,
                 {"tag": "quad9", "type": "https", "server": "dns.quad9.net",
                  "path": "/dns-query", "detour": proxy_tag},
             ],
-            "rules": [
-                {"domain_suffix": ["lan", "local"], "server": "dns_local"},
-                {"domain": ["www.speedtest.net"], "server": "google_udp"},
-                {"query_type": ["A", "AAAA"], "server": "quad9"},
-            ],
+            "rules": dns_rules,
             "final": "quad9",
         },
         "outbounds": outbounds + [
@@ -620,6 +663,8 @@ def build_config_from_outbounds(outbounds: list, proxy_tag: str,
             "final": proxy_tag,
         },
     }
+    if route_rule_sets:
+        config["route"]["rule_set"] = route_rule_sets
 
     # логическое правило: reject DoT/DoQ/STUN
     if reject_quic:
@@ -644,6 +689,9 @@ def build_config_from_outbounds(outbounds: list, proxy_tag: str,
     if direct_domains:
         config["route"]["rules"].append(
             {"domain": direct_domains, "outbound": "direct"})
+
+    # geo-правила (после direct-доменов, до final)
+    config["route"]["rules"] += route_rules_extra
 
     # inbounds
     inbounds = []
@@ -736,6 +784,9 @@ def main(argv=None):
             "  # свой адрес TUN и исключения из route\n"
             "  xray2singbox.py link --tun-address 172.19.0.1/30 --exclude '10.0.0.0/8'\n"
             "\n"
+            "  # geo-data: блокировка рекламы + direct для geoip-сетей\n"
+            "  xray2singbox.py link --geo-block-ads --geoip-direct 'ru,by'\n"
+            "\n"
             "Запуск результата:\n"
             "  sudo sing-box run -c config.json\n"
         ),
@@ -759,6 +810,12 @@ def main(argv=None):
                     help="доменные суффиксы в direct (через запятую, с точкой в начале)")
     ap.add_argument("--no-reject-quic", action="store_true",
                     help="не блокировать DoT/DoQ/STUN (порт 853, udp/443, stun)")
+    ap.add_argument("--geo-block-ads", action="store_true",
+                    help="блокировать рекламу через geosite-category-ads-all "
+                         "(reject + резолв через dns_local)")
+    ap.add_argument("--geoip-direct", default="",
+                    help="geoip-сети для direct через proxy (через запятую, "
+                         "например 'ru,by' — подгружаются geoip-ru.srs/geoip-by.srs)")
     ap.add_argument("--log-level", default="info",
                     choices=["trace", "debug", "info", "warn", "error", "fatal"],
                     help="уровень логирования (по умолчанию info)")
@@ -800,6 +857,7 @@ def main(argv=None):
     exclude = [x.strip() for x in args.exclude.split(",") if x.strip()]
     direct = [x.strip() for x in args.direct.split(",") if x.strip()]
     direct_suffix = [x.strip() for x in args.direct_suffix.split(",") if x.strip()]
+    geoip_direct = [x.strip() for x in args.geoip_direct.split(",") if x.strip()]
 
     config = build_config_from_outbounds(
         parsed_outbounds,
@@ -812,6 +870,8 @@ def main(argv=None):
         tun_address=args.tun_address,
         log_level=args.log_level,
         reject_quic=not args.no_reject_quic,
+        geo_block_ads=args.geo_block_ads,
+        geoip_direct=geoip_direct,
     )
 
     text = json.dumps(config, ensure_ascii=False, indent=2)
