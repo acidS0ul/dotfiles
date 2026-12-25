@@ -575,13 +575,16 @@ def build_config_from_outbounds(outbounds: list, proxy_tag: str,
                                 reject_quic: bool = True,
                                 geo_block_ads: bool = False,
                                 geoip_direct: list = None,
-                                geoip_direct_tag: str = "direct"):
+                                geoip_direct_tag: str = "direct",
+                                geo_rule_set_detour: str = None):
     """Собирает конфиг sing-box по шаблону.
 
     proxy_tag — тег аутбаунда, который используется как final/detour
     (обычно это первый аутбаунд из ссылок).
     geo_block_ads — добавлять geosite-category-ads-all (reject + dns_local).
     geoip_direct — список geoip-сетей для direct (например ["ru", "by"]).
+    geo_rule_set_detour — через какой аутбаунд скачивать rule-set'ы
+    (по умолчанию proxy_tag; "direct" — напрямую).
     """
     if direct_domains is None:
         direct_domains = [".pochta.ru", ".aq.ru", "vd.aq.ru", "ip.me"]
@@ -589,6 +592,8 @@ def build_config_from_outbounds(outbounds: list, proxy_tag: str,
         route_exclude_address = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
     if geoip_direct is None:
         geoip_direct = []
+    if geo_rule_set_detour is None:
+        geo_rule_set_detour = proxy_tag
 
     GEOSITE_ADS_URL = ("https://raw.githubusercontent.com/SagerNet/sing-geosite/"
                        "rule-set/geosite-category-ads-all.srs")
@@ -610,7 +615,7 @@ def build_config_from_outbounds(outbounds: list, proxy_tag: str,
             "type": "remote",
             "format": "binary",
             "url": GEOSITE_ADS_URL,
-            "download_detour": "direct",
+            "http_client": "rule-set-client",
         })
         # DNS: реклама резолвится локально (меньше утечек + быстрее)
         dns_rules.append({"rule_set": "geosite-category-ads-all",
@@ -626,7 +631,7 @@ def build_config_from_outbounds(outbounds: list, proxy_tag: str,
             "type": "remote",
             "format": "binary",
             "url": GEOIP_URL.format(code),
-            "download_detour": "direct",
+            "http_client": "rule-set-client",
         })
         route_rules_extra.append({"rule_set": tag, "outbound": geoip_direct_tag})
 
@@ -649,8 +654,12 @@ def build_config_from_outbounds(outbounds: list, proxy_tag: str,
             "rules": dns_rules,
             "final": "quad9",
         },
-        "outbounds": outbounds + [
-            {"type": "direct", "tag": "direct"},
+        "outbounds": [
+            # domain_resolver: dns_local — чтобы адрес прокси-сервера
+            # резолвился локально, а не через default_domain_resolver (quad9),
+            # который работает через этот же прокси (замкнутый круг DNS)
+            *[dict(ob, domain_resolver="dns_local") for ob in outbounds],
+            {"type": "direct", "tag": "direct", "domain_resolver": "dns_local"},
             {"type": "block", "tag": "block"},
         ],
         "route": {
@@ -665,6 +674,16 @@ def build_config_from_outbounds(outbounds: list, proxy_tag: str,
     }
     if route_rule_sets:
         config["route"]["rule_set"] = route_rule_sets
+        # http_client для скачивания rule-set'ов через прокси (иначе
+        # raw.githubusercontent.com может быть недоступен напрямую).
+        # domain_resolver обязателен: без него http_client резолвит адрес
+        # прокси через default_domain_resolver (quad9 -> прокси), и
+        # получается замкнутый круг DNS.
+        config["http_clients"] = [{
+            "tag": "rule-set-client",
+            "detour": geo_rule_set_detour,
+            "domain_resolver": "dns_local",
+        }]
 
     # логическое правило: reject DoT/DoQ/STUN
     if reject_quic:
@@ -816,6 +835,9 @@ def main(argv=None):
     ap.add_argument("--geoip-direct", default="",
                     help="geoip-сети для direct через proxy (через запятую, "
                          "например 'ru,by' — подгружаются geoip-ru.srs/geoip-by.srs)")
+    ap.add_argument("--geo-rule-set-detour", default=None,
+                    help="через какой аутбаунд скачивать rule-set'ы "
+                         "(по умолчанию — прокси из первой ссылки; 'direct' — напрямую)")
     ap.add_argument("--log-level", default="info",
                     choices=["trace", "debug", "info", "warn", "error", "fatal"],
                     help="уровень логирования (по умолчанию info)")
@@ -872,6 +894,7 @@ def main(argv=None):
         reject_quic=not args.no_reject_quic,
         geo_block_ads=args.geo_block_ads,
         geoip_direct=geoip_direct,
+        geo_rule_set_detour=args.geo_rule_set_detour,
     )
 
     text = json.dumps(config, ensure_ascii=False, indent=2)
