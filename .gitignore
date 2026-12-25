@@ -1,0 +1,6 @@
+# локальные конфиги с credentials
+scripts/config.json
+
+# python
+__pycache__/
+*.pyc
