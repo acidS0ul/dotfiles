@@ -699,15 +699,45 @@ def singbox_check(config: dict, config_path: str) -> bool:
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="xray2singbox",
-        description="Конвертер ссылок Xray/V2Ray в конфигурацию sing-box "
-                    "(шаблон: TUN + DNS через прокси)",
+        description=(
+            "Конвертер ссылок подключения Xray/V2Ray в конфигурацию sing-box.\n"
+            "\n"
+            "Шаблон конфига: TUN-inbound + DNS через прокси (DoH/DoT/UDP) +\n"
+            "маршрутизация (sniff, hijack-dns, reject DoT/DoQ/STUN, direct для\n"
+            "приватных IP и указанных доменов) + direct/block аутбаунды.\n"
+            "\n"
+            "Поддерживаемые схемы ссылок:\n"
+            "  vless://, vmess://, trojan://, ss://, hysteria2:// (hy2://)\n"
+            "\n"
+            "Из ссылки извлекаются: адрес, порт, UUID/пароль, TLS (sni, fp,\n"
+            "allowInsecure, alpn), REALITY (pbk -> public_key, sid -> short_id),\n"
+            "транспорт (tcp/raw, ws, grpc, http, httpupgrade; xhttp заменяется\n"
+            "на http с предупреждением — оригинальный sing-box его не поддерживает),\n"
+            "flow (xtls-rprx-vision), packet_encoding (xudp)."
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "примеры:\n"
-            "  xray2singbox.py 'vless://uuid@host:443?security=reality&...'\n"
+            "  # одна ссылка (REALITY + Vision) -> конфиг в stdout\n"
+            "  xray2singbox.py 'vless://uuid@host:443?security=reality&pbk=...&sid=...&flow=xtls-rprx-vision&type=tcp'\n"
+            "\n"
+            "  # hysteria2\n"
+            "  xray2singbox.py 'hysteria2://password@host:443?sni=h2.example.com'\n"
+            "\n"
+            "  # несколько ссылок в файл + автопроверка sing-box check\n"
             "  xray2singbox.py link1 link2 -o config.json\n"
+            "\n"
+            "  # ссылки из файла, без TUN, с mixed-inbound\n"
             "  xray2singbox.py -f links.txt -o config.json --no-tun --mixed-port 20122\n"
-            "  xray2singbox.py link1 --tag my-proxy --log-level debug\n"
+            "\n"
+            "  # свой тег прокси, debug-логи, свои direct-домены\n"
+            "  xray2singbox.py link --tag my-proxy --log-level debug --direct 'example.org,.test'\n"
+            "\n"
+            "  # свой адрес TUN и исключения из route\n"
+            "  xray2singbox.py link --tun-address 172.19.0.1/30 --exclude '10.0.0.0/8'\n"
+            "\n"
+            "Запуск результата:\n"
+            "  sudo sing-box run -c config.json\n"
         ),
     )
     ap.add_argument("links", nargs="*", help="ссылки vless/vmess/trojan/ss/hysteria2")
