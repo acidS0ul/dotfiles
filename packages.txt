@@ -24,3 +24,4 @@ sing-box
 steam
 tcpdump
 localsend
+npm
